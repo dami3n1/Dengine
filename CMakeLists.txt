@@ -38,7 +38,13 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/glfw/glfw.git
   GIT_TAG 3.4)
 
+FetchContent_Declare(
+  imgui
+  GIT_REPOSITORY https://github.com/ocornut/imgui.git
+  GIT_TAG v1.92.7)
+
 FetchContent_MakeAvailable(glfw)
+FetchContent_MakeAvailable(imgui)
 
 # add glad
 add_library(glad STATIC "${CMAKE_CURRENT_SOURCE_DIR}/ext/glad/src/glad.c")
@@ -46,6 +52,21 @@ set_target_properties(glad PROPERTIES LINKER_LANGUAGE C
                                       POSITION_INDEPENDENT_CODE ON)
 target_include_directories(
   glad PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ext/glad/include")
+
+# add imgui
+add_library(
+  imgui STATIC
+  ${imgui_SOURCE_DIR}/imgui.cpp
+  ${imgui_SOURCE_DIR}/imgui_demo.cpp
+  ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+  ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+set_target_properties(imgui PROPERTIES LINKER_LANGUAGE CXX
+                                       POSITION_INDEPENDENT_CODE ON)
+target_include_directories(imgui PUBLIC "${imgui_SOURCE_DIR}"
+                                        "${imgui_SOURCE_DIR}/backends")
 
 # Add the source files for engine
 file(GLOB_RECURSE ENGINE_SOURCES CONFIGURE_DEPENDS
@@ -57,10 +78,12 @@ target_include_directories(
   DengineCore
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/engine"
          "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/utils"
-         "${CMAKE_CURRENT_SOURCE_DIR}/ext/glad/include")
+         "${CMAKE_CURRENT_SOURCE_DIR}/ext/glad/include"
+         "${imgui_SOURCE_DIR}"
+         "${imgui_SOURCE_DIR}/backends")
 
 # link libraries
-target_link_libraries(DengineCore PUBLIC glfw glad)
+target_link_libraries(DengineCore PUBLIC glfw glad imgui)
 
 # source files for launcher
 file(GLOB_RECURSE LAUNCHER_SOURCES CONFIGURE_DEPENDS
