@@ -3,12 +3,84 @@ cmake_minimum_required(VERSION 3.14)
 project(
   Dengine
   VERSION 0.1.0
-  LANGUAGES CXX)
+  LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Add the source files
+# export sympbols for windows
+set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
-     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
-add_executable(Dengine ${SOURCES})
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE
+      Debug
+      CACHE STRING "Choose the type of build." FORCE)
+endif()
+
+# Configure GLFW (Bake it into the core library statically)
+set(GLFW_BUILD_DOCS
+    OFF
+    CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS
+    OFF
+    CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES
+    OFF
+    CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS
+    OFF
+    CACHE BOOL "" FORCE)
+
+include(FetchContent)
+
+FetchContent_Declare(
+  glfw
+  GIT_REPOSITORY https://github.com/glfw/glfw.git
+  GIT_TAG 3.4)
+
+FetchContent_MakeAvailable(glfw)
+
+# add glad
+add_library(glad STATIC "${CMAKE_CURRENT_SOURCE_DIR}/ext/glad/src/glad.c")
+set_target_properties(glad PROPERTIES LINKER_LANGUAGE C
+                                      POSITION_INDEPENDENT_CODE ON)
+target_include_directories(
+  glad PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/ext/glad/include")
+
+# Add the source files for engine
+file(GLOB_RECURSE ENGINE_SOURCES CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/*.cpp")
+add_library(DengineCore SHARED ${ENGINE_SOURCES})
+
+# include directory
+target_include_directories(
+  DengineCore
+  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src/engine"
+         "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/utils"
+         "${CMAKE_CURRENT_SOURCE_DIR}/ext/glad/include")
+
+# link libraries
+target_link_libraries(DengineCore PUBLIC glfw glad)
+
+# source files for launcher
+file(GLOB_RECURSE LAUNCHER_SOURCES CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/src/launcher/*.cpp")
+add_executable(DengineLauncher ${LAUNCHER_SOURCES})
+
+# link game launcher ot engine
+target_link_libraries(DengineLauncher PRIVATE DengineCore)
+
+if(WIN32)
+  # WINDOWS: Automatically copy the engine .dll next to the launcher .exe after
+  # building
+  add_custom_command(
+    TARGET DengineLauncher
+    POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:DengineCore>
+            $<TARGET_FILE_DIR:DengineLauncher>)
+else()
+  # LINUX: Tell the OS to look in the local folder ($ORIGIN) for the .so file
+  set_target_properties(
+    DengineLauncher PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
+                               LINK_FLAGS "-Wl,-rpath,'$ORIGIN'")
+endif()
