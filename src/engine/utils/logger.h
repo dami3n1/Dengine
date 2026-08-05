@@ -1,17 +1,21 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
 
 // log levels
-enum LogLevel { TRACE, DEBUG, INFO, WARN, ERROR, FATAL };
+enum LogLevel : std::uint8_t { TRACE, DEBUG, INFO, WARN, ERROR, FATAL };
 
-inline bool logToFileEnabled = false;
+inline std::atomic_bool logToFileEnabled = false;
+inline std::mutex loggerMutex;
 
 // cololrs for console output
-inline std::string getColor(LogLevel level) {
+inline const char *getColor(LogLevel level) {
   switch (level) {
   case TRACE:
     return "\033[36m"; // cyan
@@ -32,13 +36,23 @@ inline std::string getColor(LogLevel level) {
 // timestamp for log entries
 inline std::string currentTime() {
   std::time_t now = std::time(nullptr);
+  std::tm localTime{};
+#ifdef _WIN32
+  if (localtime_s(&localTime, &now) != 0)
+#else
+  if (localtime_r(&now, &localTime) == nullptr)
+#endif
+    return "unknown-time";
+
   char buf[100];
-  std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+  if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &localTime) == 0)
+    return "unknown-time";
   return buf;
 }
 
 // logger
-template <typename T> void logger(LogLevel level, T message) {
+template <typename T> void logger(LogLevel level, const T &message) {
+  std::lock_guard<std::mutex> lock(loggerMutex);
   std::string prefix;
   switch (level) {
   case TRACE:
@@ -65,13 +79,13 @@ template <typename T> void logger(LogLevel level, T message) {
   oss << "[" << currentTime() << "] " << prefix << message;
   std::string finalMessage = oss.str();
 
-  std::cerr << getColor(level) << finalMessage << "\033[0m" << std::endl;
+  std::cerr << getColor(level) << finalMessage << "\033[0m\n";
 
   // Log to file only if enabled
-  if (logToFileEnabled) {
+  if (logToFileEnabled.load(std::memory_order_relaxed)) {
     std::ofstream logfile("app.log", std::ios::app);
     if (logfile.is_open()) {
-      logfile << finalMessage << std::endl;
+      logfile << finalMessage << '\n';
       logfile.flush();
     }
   }

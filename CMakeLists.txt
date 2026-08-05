@@ -36,12 +36,14 @@ include(FetchContent)
 FetchContent_Declare(
   glfw
   GIT_REPOSITORY https://github.com/glfw/glfw.git
-  GIT_TAG 3.4)
+  GIT_TAG 3.4
+  GIT_SHALLOW TRUE)
 
 FetchContent_Declare(
   imgui
   GIT_REPOSITORY https://github.com/ocornut/imgui.git
-  GIT_TAG v1.92.7)
+  GIT_TAG v1.92.7
+  GIT_SHALLOW TRUE)
 
 FetchContent_MakeAvailable(glfw)
 FetchContent_MakeAvailable(imgui)
@@ -72,6 +74,9 @@ target_include_directories(imgui PUBLIC "${imgui_SOURCE_DIR}"
 file(GLOB_RECURSE ENGINE_SOURCES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/*.cpp")
 add_library(DengineCore SHARED ${ENGINE_SOURCES})
+
+# suppress GLFW's header to make include order harmless.
+target_compile_definitions(DengineCore PRIVATE GLFW_INCLUDE_NONE)
 
 # include directory
 target_include_directories(
@@ -105,5 +110,6 @@ else()
   # LINUX: Tell the OS to look in the local folder ($ORIGIN) for the .so file
   set_target_properties(
     DengineLauncher PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
-                               LINK_FLAGS "-Wl,-rpath,'$ORIGIN'")
+                               BUILD_RPATH "$ORIGIN"
+                               INSTALL_RPATH "$ORIGIN")
 endif()

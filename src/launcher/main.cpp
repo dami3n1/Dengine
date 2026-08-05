@@ -3,7 +3,9 @@
 int main() {
   Dengine::Engine gameEngine;
 
-  gameEngine.initialize();
+  if (!gameEngine.initialize())
+    return 1;
+
   gameEngine.run();
   gameEngine.shutdown();
 

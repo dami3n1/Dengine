@@ -1,8 +1,13 @@
-#include <GLFW/glfw3.h>
+#pragma once
+
+#include "systems/ecs/ecs.h"
+
+struct GLFWwindow;
 
 namespace global {
 extern int SCREEN_HEIGHT;
 extern int SCREEN_WIDTH;
 
 extern GLFWwindow *window;
-}; // namespace global
+extern ECS ecsManager;
+} // namespace global

@@ -1,23 +1,169 @@
-#include <glad/glad.h> //glad should always be put first to prevent redefinition use of OpenGL
+// clang-format off: GLAD must be included before GLFW or any OpenGL header.
+#include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include "imguiLayer.h"
-#include <imgui.h>
+#include "../../global.h"
+#include "../../systems/serialization/scene_serializer.h"
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_opengl3.h>
+#include <cstdio>
+#include <fstream>
+#include <functional>
+#include <imgui.h>
+#include <optional>
+#include <string>
+#include <vector>
+#ifdef __linux__
+#include <unistd.h>
+#endif
+// clang-format on
+
+namespace {
+struct ComponentEditor {
+  std::string name;
+  std::function<bool(Entity)> has;
+  std::function<bool(Entity)> add;
+  std::function<bool(Entity)> remove;
+  std::function<void(Entity)> draw;
+};
+
+std::vector<ComponentEditor> componentEditors;
+char scenePath[256] = "scene.deng";
+std::string sceneStatus;
+bool sceneOperationSucceeded = true;
+std::optional<Entity> selectedEntity;
+
+std::string formatBytes(size_t bytes) {
+  constexpr double kibibyte = 1024.0;
+  constexpr double mebibyte = kibibyte * 1024.0;
+  char text[32];
+  if (bytes >= static_cast<size_t>(mebibyte))
+    std::snprintf(text, sizeof(text), "%.2f MiB",
+                  static_cast<double>(bytes) / mebibyte);
+  else if (bytes >= static_cast<size_t>(kibibyte))
+    std::snprintf(text, sizeof(text), "%.2f KiB",
+                  static_cast<double>(bytes) / kibibyte);
+  else
+    std::snprintf(text, sizeof(text), "%zu B", bytes);
+  return text;
+}
+
+std::optional<size_t> readProcessResidentBytes() {
+#ifdef __linux__
+  std::ifstream memory("/proc/self/statm");
+  size_t totalPages = 0;
+  size_t residentPages = 0;
+  if (!(memory >> totalPages >> residentPages))
+    return std::nullopt;
+  (void)totalPages;
+  const long pageSize = sysconf(_SC_PAGESIZE);
+  if (pageSize <= 0)
+    return std::nullopt;
+  return residentPages * static_cast<size_t>(pageSize);
+#else
+  return std::nullopt;
+#endif
+}
+
+std::optional<size_t> processResidentBytes() {
+  static std::optional<size_t> cached;
+  static double nextRefresh = 0.0;
+  const double now = ImGui::GetTime();
+  if (now >= nextRefresh) {
+    cached = readProcessResidentBytes();
+    nextRefresh = now + 0.5;
+  }
+  return cached;
+}
+
+template <typename T, typename Draw>
+void registerComponentUI(const char *name, T defaultValue, Draw drawFields) {
+  componentEditors.push_back(
+      {name,
+       [](Entity entity) { return global::ecsManager.hasComponent<T>(entity); },
+       [defaultValue](Entity entity) {
+         return global::ecsManager.addComponent<T>(entity, defaultValue);
+       },
+       [](Entity entity) {
+         return global::ecsManager.removeComponent<T>(entity);
+       },
+       [drawFields](Entity entity) {
+         auto value = global::ecsManager.getComponent<T>(entity);
+         if (!value)
+           return;
+         if (drawFields(*value)) {
+           global::ecsManager.setComponent<T>(entity, *value);
+         }
+       }});
+}
+
+template <typename T> bool drawReflectedFields(T &value) {
+  const ComponentInfo &info = reflect<T>();
+  char *base = reinterpret_cast<char *>(&value);
+  bool changed = false;
+
+  ImGui::PushID(info.name.data(), info.name.data() + info.name.size());
+  for (size_t i = 0; i < info.fieldCount; ++i) {
+    const FieldInfo &field = info.fields[i];
+    ImGui::PushID(static_cast<int>(i));
+
+    if (field.type == FieldType::Float) {
+      auto *fieldValue = reinterpret_cast<float *>(base + field.offset);
+      changed = ImGui::DragFloat(field.name, fieldValue, 0.1f) || changed;
+    } else if (field.type == FieldType::Int) {
+      auto *fieldValue = reinterpret_cast<int *>(base + field.offset);
+      changed = ImGui::InputInt(field.name, fieldValue) || changed;
+    } else if (field.type == FieldType::Bool) {
+      auto *fieldValue = reinterpret_cast<bool *>(base + field.offset);
+      changed = ImGui::Checkbox(field.name, fieldValue) || changed;
+    }
+
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+  return changed;
+}
+
+void initializeComponentEditors() {
+  if (!componentEditors.empty())
+    return;
+
+#define ECS_REGISTER_EDITOR(Type)                                              \
+  registerComponentUI<Type>(#Type, Type{}, drawReflectedFields<Type>);
+  ECS_COMPONENTS(ECS_REGISTER_EDITOR)
+#undef ECS_REGISTER_EDITOR
+}
+} // namespace
 
 bool imguiLayer::imguiSetup(GLFWwindow *window) {
+  if (!window)
+    return false;
 
   // Setup Dear ImGui context
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
   ImGuiIO &io = ImGui::GetIO();
-  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
-  io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;  // Enable Gamepad Controls
+  io.ConfigFlags |=
+      ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
+  io.ConfigFlags |=
+      ImGuiConfigFlags_NavEnableGamepad; // Enable Gamepad Controls
 
   // Setup Platform/Renderer backends
-  ImGui_ImplGlfw_InitForOpenGL(window, true); // Second param install_callback=true will install GLFW callbacks and chain to existing ones.
-  ImGui_ImplOpenGL3_Init();
+  if (!ImGui_ImplGlfw_InitForOpenGL(window, true)) {
+    ImGui::DestroyContext();
+    return false;
+  }
+  if (!ImGui_ImplOpenGL3_Init()) {
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    return false;
+  }
 
+  // UI state outlives the ImGui context, so explicitly reset handles and
+  // messages when the engine is initialized again in the same process.
+  selectedEntity.reset();
+  sceneStatus.clear();
+  sceneOperationSucceeded = true;
   return true;
 }
 
@@ -27,26 +173,161 @@ void imguiLayer::imguiRender() {
   ImGui_ImplGlfw_NewFrame();
 }
 
-void imguiLayer::demo() {
-  ImGui::NewFrame();
-  ImGui::ShowDemoWindow();
-  // Rendering
-  ImGui::Render();
-  ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-}
-
 void imguiLayer::customWindow1() {
+  initializeComponentEditors();
   ImGui::NewFrame();
-  ImGui::Begin("My Window");
+  ImGui::Begin("ECS Editor");
+
+  ImGui::InputText("Scene file", scenePath, sizeof(scenePath));
+  if (ImGui::Button("Save Scene")) {
+    sceneOperationSucceeded =
+        SceneSerializer::save(global::ecsManager, scenePath);
+    sceneStatus = sceneOperationSucceeded ? "Scene saved" : "Save failed";
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Load Scene")) {
+    sceneOperationSucceeded =
+        SceneSerializer::load(global::ecsManager, scenePath);
+    sceneStatus = sceneOperationSucceeded ? "Scene loaded" : "Load failed";
+    if (sceneOperationSucceeded)
+      selectedEntity.reset();
+  }
+  if (!sceneStatus.empty()) {
+    const ImVec4 color = sceneOperationSucceeded
+                             ? ImVec4(0.35f, 0.85f, 0.35f, 1.0f)
+                             : ImVec4(0.95f, 0.35f, 0.35f, 1.0f);
+    ImGui::TextColored(color, "%s: %s", sceneStatus.c_str(), scenePath);
+  }
+
+  ImGui::Separator();
+  if (ImGui::Button("Add Entity")) {
+    global::ecsManager.createEntity();
+  }
+
+  const std::vector<Entity> entities = global::ecsManager.getEntities();
+  ImGui::SeparatorText("Entities");
+  if (entities.empty())
+    ImGui::TextDisabled("No entities");
+  for (const Entity entity : entities) {
+    ImGui::PushID(static_cast<int>(entity.id));
+    const std::string label = "Entity " + std::to_string(entity.id) + " (gen " +
+                              std::to_string(entity.generation) + ")";
+    const bool selected = selectedEntity && *selectedEntity == entity;
+    if (ImGui::Selectable(label.c_str(), selected))
+      selectedEntity = entity;
+    ImGui::PopID();
+  }
 
   ImGui::End();
+
+  ImGui::Begin("Entity Inspector");
+  if (selectedEntity && !global::ecsManager.isAlive(*selectedEntity))
+    selectedEntity.reset();
+
+  if (!selectedEntity) {
+    ImGui::TextDisabled("Select an entity from the list");
+  } else {
+    const Entity entity = *selectedEntity;
+    ImGui::PushID(static_cast<int>(entity.id));
+    ImGui::Text("Entity %u (gen %u)", entity.id, entity.generation);
+    if (ImGui::Button("Remove Entity")) {
+      global::ecsManager.destroyLater(entity);
+      selectedEntity.reset();
+    } else {
+      ImGui::SameLine();
+      if (ImGui::Button("Add Component"))
+        ImGui::OpenPopup("Add Component Popup");
+
+      if (ImGui::BeginPopup("Add Component Popup")) {
+        ImGui::TextDisabled("Components");
+        ImGui::Separator();
+        for (const ComponentEditor &editor : componentEditors) {
+          if (editor.has(entity)) {
+            ImGui::TextDisabled("%s (already added)", editor.name.c_str());
+            continue;
+          }
+          if (ImGui::Selectable(editor.name.c_str())) {
+            editor.add(entity);
+            ImGui::CloseCurrentPopup();
+          }
+        }
+        ImGui::EndPopup();
+      }
+      showComponents(entity);
+    }
+    ImGui::PopID();
+  }
+
+  ImGui::End();
+
+  ImGui::Begin("ECS Statistics");
+  const ECS::Statistics stats = global::ecsManager.statistics();
+  ImGui::Text("Entities: %zu", stats.entityCount);
+  ImGui::Text("Components: %zu", stats.componentCount);
+  ImGui::Text("Pending destruction: %zu", stats.pendingDestroyCount);
+  ImGui::Text("Persistent groups: %zu", stats.activeGroupCount);
+  ImGui::Text("Estimated ECS RAM used: %s",
+              formatBytes(stats.estimatedUsedBytes).c_str());
+  ImGui::Text("Estimated ECS RAM reserved: %s",
+              formatBytes(stats.estimatedReservedBytes).c_str());
+  if (const std::optional<size_t> resident = processResidentBytes()) {
+    ImGui::Text("Process resident RAM: %s", formatBytes(*resident).c_str());
+  }
+  ImGui::TextDisabled("ECS estimates include container payloads only");
+  ImGui::TextDisabled(
+      "Process RAM also includes the editor, libraries, stacks, and allocator");
+  ImGui::Separator();
+
+  for (const ECS::ComponentStatistics &component : stats.components) {
+    ImGui::Text("%s: %zu / %zu (%zu B each)", component.name.c_str(),
+                component.count, component.capacity, component.elementSize);
+    ImGui::TextDisabled("  RAM: %s used / %s reserved",
+                        formatBytes(component.usedBytes).c_str(),
+                        formatBytes(component.reservedBytes).c_str());
+  }
+
+  ImGui::End();
+
   // Rendering
   ImGui::Render();
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
 void imguiLayer::Shutdown() {
+  if (!ImGui::GetCurrentContext())
+    return;
+
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplGlfw_Shutdown();
   ImGui::DestroyContext();
+}
+
+void imguiLayer::showComponents(Entity entity) {
+  bool hasComponents = false;
+
+  global::ecsManager.forEachComponentName(
+      entity, [&](const std::string &) { hasComponents = true; });
+
+  if (!hasComponents) {
+    ImGui::TextDisabled("No components");
+    return;
+  }
+
+  if (ImGui::TreeNode("Components")) {
+    for (const ComponentEditor &editor : componentEditors) {
+      if (!editor.has(entity))
+        continue;
+
+      ImGui::PushID(editor.name.c_str());
+      if (ImGui::TreeNode(editor.name.c_str())) {
+        editor.draw(entity);
+        const std::string label = "Remove " + editor.name;
+        if (ImGui::Button(label.c_str()))
+          editor.remove(entity);
+        ImGui::TreePop();
+      }
+      ImGui::PopID();
+    }
+    ImGui::TreePop();
+  }
 }

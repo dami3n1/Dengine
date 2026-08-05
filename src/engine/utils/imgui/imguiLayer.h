@@ -1,17 +1,14 @@
-#ifndef IMGUILAYER_H
-#define IMGUILAYER_H
-
 #pragma once
+
+#include "../../systems/ecs/ecs.h"
+
+struct GLFWwindow;
 
 class imguiLayer {
 public:
   static bool imguiSetup(GLFWwindow *window);
   static void imguiRender();
-  static void demo();
   static void customWindow1();
   static void Shutdown();
-
-private:
+  static void showComponents(Entity entity);
 };
-
-#endif
