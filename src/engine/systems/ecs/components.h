@@ -1,9 +1,14 @@
 #pragma once
 
+#include "glm/ext/vector_float3.hpp"
 #include "reflection.h"
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <string>
 
 // Add components here
 #define ECS_COMPONENTS(X)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
+  X(Name)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
   X(Position)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
   X(Velocity)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
   X(Health)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
@@ -13,10 +18,12 @@
 
 // add structs for the components here
 //
+struct Name {
+  std::string value = "Entity";
+};
+
 struct Position {
-  float x = 0.0f;
-  float y = 0.0f;
-  float z = 0.0f;
+  glm::vec3 position = glm::vec3(0.f);
 };
 
 struct Velocity {
@@ -62,11 +69,25 @@ struct SpecularLight {
     inline static constexpr ComponentInfo info{#Type, fields.data(), 3};                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               \
   };
 
-ECS_REFLECT_XYZ(Position)
 ECS_REFLECT_XYZ(Velocity)
 ECS_REFLECT_RGB(AmbientLight)
 ECS_REFLECT_RGB(DiffuseLight)
 ECS_REFLECT_RGB(SpecularLight)
+
+template <> struct Reflection<Position> {
+  inline static constexpr std::array<FieldInfo, 1> fields{{
+      {"position", FieldType::Vec3, offsetof(Position, position)},
+  }};
+  inline static constexpr ComponentInfo info{"Position", fields.data(),
+                                              fields.size()};
+};
+
+template <> struct Reflection<Name> {
+  inline static constexpr std::array<FieldInfo, 1> fields{{
+      {"value", FieldType::String, offsetof(Name, value)},
+  }};
+  inline static constexpr ComponentInfo info{"Name", fields.data(), fields.size()};
+};
 
 template <> struct Reflection<Health> {
   inline static constexpr std::array<FieldInfo, 2> fields{{

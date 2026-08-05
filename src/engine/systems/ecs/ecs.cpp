@@ -52,6 +52,17 @@ std::optional<Entity> ECS::findEntity(uint32_t id) const {
   return entityManager.find(id);
 }
 
+std::optional<Entity> ECS::findEntityByName(std::string_view name) const {
+  std::lock_guard<std::mutex> lock(mutex);
+  const ComponentPool<Name> &names = componentStorage<Name>();
+  for (Entity entity : names.entities()) {
+    const Name *component = names.get(entity);
+    if (component && component->value == name)
+      return entity;
+  }
+  return std::nullopt;
+}
+
 std::vector<Entity> ECS::getEntities() const {
   std::lock_guard<std::mutex> lock(mutex);
   return entityManager.entities();

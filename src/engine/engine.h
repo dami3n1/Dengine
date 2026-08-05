@@ -1,9 +1,13 @@
 #pragma once
 
+#include <memory>
+
+class Shader;
+
 namespace Dengine {
 class Engine {
 public:
-  Engine() = default;
+  Engine();
   ~Engine();
 
   Engine(const Engine &) = delete;
@@ -15,5 +19,6 @@ public:
 
 private:
   bool initialized = false;
+  std::unique_ptr<Shader> defaultShader;
 };
 } // namespace Dengine

@@ -45,8 +45,15 @@ FetchContent_Declare(
   GIT_TAG v1.92.7
   GIT_SHALLOW TRUE)
 
+FetchContent_Declare(
+  glm
+  GIT_REPOSITORY https://github.com/g-truc/glm.git
+  GIT_TAG 1.0.3
+  GIT_SHALLOW TRUE)
+
 FetchContent_MakeAvailable(glfw)
 FetchContent_MakeAvailable(imgui)
+FetchContent_MakeAvailable(glm)
 
 # add glad
 add_library(glad STATIC "${CMAKE_CURRENT_SOURCE_DIR}/ext/glad/src/glad.c")
@@ -88,7 +95,7 @@ target_include_directories(
          "${imgui_SOURCE_DIR}/backends")
 
 # link libraries
-target_link_libraries(DengineCore PUBLIC glfw glad imgui)
+target_link_libraries(DengineCore PUBLIC glfw glad imgui glm)
 
 # source files for launcher
 file(GLOB_RECURSE LAUNCHER_SOURCES CONFIGURE_DEPENDS
@@ -109,7 +116,8 @@ if(WIN32)
 else()
   # LINUX: Tell the OS to look in the local folder ($ORIGIN) for the .so file
   set_target_properties(
-    DengineLauncher PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
-                               BUILD_RPATH "$ORIGIN"
-                               INSTALL_RPATH "$ORIGIN")
+    DengineLauncher
+    PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
+               BUILD_RPATH "$ORIGIN"
+               INSTALL_RPATH "$ORIGIN")
 endif()

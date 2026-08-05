@@ -3,12 +3,132 @@
 #include "../ecs/ecs.h"
 
 #include <fstream>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <limits>
 
 namespace {
 
 constexpr uint32_t sceneMagic = 0x44454E47; // "DENG"
-constexpr uint32_t sceneVersion = 2;
+constexpr uint32_t sceneVersion = 3;
+constexpr uint32_t oldestSupportedSceneVersion = 2;
+
+template <typename T>
+bool writeValue(std::ofstream &file, const T &value) {
+  file.write(reinterpret_cast<const char *>(&value), sizeof(value));
+  return static_cast<bool>(file);
+}
+
+bool writeFloats(std::ofstream &file, const float *values, size_t count) {
+  file.write(reinterpret_cast<const char *>(values),
+             static_cast<std::streamsize>(count * sizeof(float)));
+  return static_cast<bool>(file);
+}
+
+bool writeField(std::ofstream &file, const char *address, FieldType type) {
+  switch (type) {
+  case FieldType::Float:
+    return writeValue(file, *reinterpret_cast<const float *>(address));
+  case FieldType::Int:
+    return writeValue(file, *reinterpret_cast<const int *>(address));
+  case FieldType::Bool:
+    return writeValue(file, *reinterpret_cast<const bool *>(address));
+  case FieldType::String: {
+    const auto &value = *reinterpret_cast<const std::string *>(address);
+    if (value.size() >
+        static_cast<size_t>(std::numeric_limits<std::streamsize>::max()))
+      return false;
+    const uint64_t length = static_cast<uint64_t>(value.size());
+    if (!writeValue(file, length))
+      return false;
+    file.write(value.data(), static_cast<std::streamsize>(value.size()));
+    return static_cast<bool>(file);
+  }
+  case FieldType::Vec2:
+    return writeFloats(
+        file, glm::value_ptr(*reinterpret_cast<const glm::vec2 *>(address)), 2);
+  case FieldType::Vec3:
+    return writeFloats(
+        file, glm::value_ptr(*reinterpret_cast<const glm::vec3 *>(address)), 3);
+  case FieldType::Vec4:
+    return writeFloats(
+        file, glm::value_ptr(*reinterpret_cast<const glm::vec4 *>(address)), 4);
+  case FieldType::Mat2:
+    return writeFloats(
+        file, glm::value_ptr(*reinterpret_cast<const glm::mat2 *>(address)), 4);
+  case FieldType::Mat3:
+    return writeFloats(
+        file, glm::value_ptr(*reinterpret_cast<const glm::mat3 *>(address)), 9);
+  case FieldType::Mat4:
+    return writeFloats(
+        file, glm::value_ptr(*reinterpret_cast<const glm::mat4 *>(address)), 16);
+  case FieldType::Quaternion:
+    return writeFloats(
+        file, glm::value_ptr(*reinterpret_cast<const glm::quat *>(address)), 4);
+  }
+  return false;
+}
+
+template <typename T> bool readValue(std::ifstream &file, T &value) {
+  file.read(reinterpret_cast<char *>(&value), sizeof(value));
+  return static_cast<bool>(file);
+}
+
+bool readFloats(std::ifstream &file, float *values, size_t count) {
+  file.read(reinterpret_cast<char *>(values),
+            static_cast<std::streamsize>(count * sizeof(float)));
+  return static_cast<bool>(file);
+}
+
+bool readField(std::ifstream &file, char *address, FieldType type,
+               std::streampos sceneEnd) {
+  switch (type) {
+  case FieldType::Float:
+    return readValue(file, *reinterpret_cast<float *>(address));
+  case FieldType::Int:
+    return readValue(file, *reinterpret_cast<int *>(address));
+  case FieldType::Bool:
+    return readValue(file, *reinterpret_cast<bool *>(address));
+  case FieldType::String: {
+    uint64_t length = 0;
+    if (!readValue(file, length) ||
+        length > static_cast<uint64_t>(std::numeric_limits<size_t>::max()) ||
+        length >
+            static_cast<uint64_t>(std::numeric_limits<std::streamsize>::max()))
+      return false;
+    const std::streampos position = file.tellg();
+    if (position < 0 || sceneEnd < position ||
+        length > static_cast<uint64_t>(sceneEnd - position))
+      return false;
+    auto &value = *reinterpret_cast<std::string *>(address);
+    value.resize(static_cast<size_t>(length));
+    file.read(value.data(), static_cast<std::streamsize>(value.size()));
+    return static_cast<bool>(file);
+  }
+  case FieldType::Vec2:
+    return readFloats(
+        file, glm::value_ptr(*reinterpret_cast<glm::vec2 *>(address)), 2);
+  case FieldType::Vec3:
+    return readFloats(
+        file, glm::value_ptr(*reinterpret_cast<glm::vec3 *>(address)), 3);
+  case FieldType::Vec4:
+    return readFloats(
+        file, glm::value_ptr(*reinterpret_cast<glm::vec4 *>(address)), 4);
+  case FieldType::Mat2:
+    return readFloats(
+        file, glm::value_ptr(*reinterpret_cast<glm::mat2 *>(address)), 4);
+  case FieldType::Mat3:
+    return readFloats(
+        file, glm::value_ptr(*reinterpret_cast<glm::mat3 *>(address)), 9);
+  case FieldType::Mat4:
+    return readFloats(
+        file, glm::value_ptr(*reinterpret_cast<glm::mat4 *>(address)), 16);
+  case FieldType::Quaternion:
+    return readFloats(
+        file, glm::value_ptr(*reinterpret_cast<glm::quat *>(address)), 4);
+  }
+  return false;
+}
 
 #define ECS_SCENE_VARIANT_TYPE(Type) Type,
 using SceneComponent =
@@ -77,10 +197,8 @@ bool SceneSerializer::save(const ECS &ecs, const std::string &path) {
           const FieldInfo &field = info.fields[i];
           const uint8_t type = static_cast<uint8_t>(field.type);
           file.write(reinterpret_cast<const char *>(&type), sizeof(type));
-          const size_t bytes = field.type == FieldType::Float ? sizeof(float)
-                               : field.type == FieldType::Int ? sizeof(int)
-                                                              : sizeof(bool);
-          file.write(base + field.offset, static_cast<std::streamsize>(bytes));
+          if (!writeField(file, base + field.offset, field.type))
+            return;
         }
       }
     };
@@ -101,7 +219,8 @@ bool SceneSerializer::load(ECS &ecs, const std::string &path) {
   file.read(reinterpret_cast<char *>(&fileMagic), sizeof(fileMagic));
   file.read(reinterpret_cast<char *>(&fileVersion), sizeof(fileVersion));
   file.read(reinterpret_cast<char *>(&entityCount), sizeof(entityCount));
-  if (!file || fileMagic != sceneMagic || fileVersion != sceneVersion)
+  if (!file || fileMagic != sceneMagic ||
+      fileVersion < oldestSupportedSceneVersion || fileVersion > sceneVersion)
     return false;
 
   const std::streampos sceneStart = file.tellg();
@@ -164,13 +283,8 @@ bool SceneSerializer::load(ECS &ecs, const std::string &path) {
             valid = false;
             return;
           }
-          const size_t bytes =
-              info.fields[fieldIndex].type == FieldType::Float ? sizeof(float)
-              : info.fields[fieldIndex].type == FieldType::Int ? sizeof(int)
-                                                               : sizeof(bool);
-          file.read(base + info.fields[fieldIndex].offset,
-                    static_cast<std::streamsize>(bytes));
-          if (!file) {
+          if (!readField(file, base + info.fields[fieldIndex].offset,
+                         info.fields[fieldIndex].type, sceneEnd)) {
             valid = false;
             return;
           }

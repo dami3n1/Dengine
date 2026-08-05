@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <typeindex>
@@ -205,6 +206,8 @@ public:
   Entity createEntity();
   void createEntities(size_t count);
   std::optional<Entity> findEntity(uint32_t id) const;
+  // Names are not required to be unique; this returns the first live match.
+  std::optional<Entity> findEntityByName(std::string_view name) const;
   std::vector<Entity> getEntities() const;
   void destroyEntity(Entity entity);
   void destroyLater(Entity entity);
@@ -222,6 +225,8 @@ public:
   template <typename T> bool addComponent(Entity entity, const T &component);
   template <typename T> bool setComponent(Entity entity, const T &component);
   template <typename T> std::optional<T> getComponent(Entity entity) const;
+  template <typename T>
+  std::optional<T> getComponent(const std::optional<Entity> &entity) const;
   template <typename T> T &getComponentRef(Entity entity);
   template <typename T> const T &getComponentRef(Entity entity) const;
   template <typename T> bool removeComponent(Entity entity);
@@ -368,6 +373,14 @@ template <typename T> std::optional<T> ECS::getComponent(Entity entity) const {
     return std::nullopt;
   const T *component = componentStorage<T>().get(entity);
   return component == nullptr ? std::nullopt : std::optional<T>(*component);
+}
+
+template <typename T>
+std::optional<T>
+ECS::getComponent(const std::optional<Entity> &entity) const {
+  if (!entity)
+    throw std::out_of_range("Entity lookup did not find a matching entity");
+  return getComponent<T>(*entity);
 }
 
 // The caller must ensure no concurrent mutation while using this reference.

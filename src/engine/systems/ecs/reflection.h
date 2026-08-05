@@ -9,6 +9,14 @@ enum class FieldType : std::uint8_t {
   Float,
   Int,
   Bool,
+  String,
+  Vec2,
+  Vec3,
+  Vec4,
+  Mat2,
+  Mat3,
+  Mat4,
+  Quaternion,
 };
 
 struct FieldInfo {

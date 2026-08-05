@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <imgui.h>
 #include <optional>
 #include <string>
@@ -32,6 +34,35 @@ char scenePath[256] = "scene.deng";
 std::string sceneStatus;
 bool sceneOperationSucceeded = true;
 std::optional<Entity> selectedEntity;
+
+int resizeStringInput(ImGuiInputTextCallbackData *data) {
+  if (data->EventFlag != ImGuiInputTextFlags_CallbackResize)
+    return 0;
+  auto &value = *static_cast<std::string *>(data->UserData);
+  value.resize(static_cast<size_t>(data->BufTextLen));
+  data->Buf = value.data();
+  return 0;
+}
+
+bool inputString(const char *label, std::string &value) {
+  return ImGui::InputText(label, value.data(), value.capacity() + 1,
+                          ImGuiInputTextFlags_CallbackResize,
+                          resizeStringInput, &value);
+}
+
+bool dragMatrix(const char *label, float *values, int dimension) {
+  bool changed = false;
+  ImGui::TextUnformatted(label);
+  for (int column = 0; column < dimension; ++column) {
+    ImGui::PushID(column);
+    const std::string columnLabel = "column " + std::to_string(column);
+    changed = ImGui::DragScalarN(columnLabel.c_str(), ImGuiDataType_Float,
+                                 values + column * dimension, dimension, 0.1f) ||
+              changed;
+    ImGui::PopID();
+  }
+  return changed;
+}
 
 std::string formatBytes(size_t bytes) {
   constexpr double kibibyte = 1024.0;
@@ -116,6 +147,35 @@ template <typename T> bool drawReflectedFields(T &value) {
     } else if (field.type == FieldType::Bool) {
       auto *fieldValue = reinterpret_cast<bool *>(base + field.offset);
       changed = ImGui::Checkbox(field.name, fieldValue) || changed;
+    } else if (field.type == FieldType::String) {
+      auto *fieldValue =
+          reinterpret_cast<std::string *>(base + field.offset);
+      changed = inputString(field.name, *fieldValue) || changed;
+    } else if (field.type == FieldType::Vec2) {
+      auto *fieldValue = reinterpret_cast<glm::vec2 *>(base + field.offset);
+      changed = ImGui::DragFloat2(field.name, glm::value_ptr(*fieldValue), 0.1f) ||
+                changed;
+    } else if (field.type == FieldType::Vec3) {
+      auto *fieldValue = reinterpret_cast<glm::vec3 *>(base + field.offset);
+      changed = ImGui::DragFloat3(field.name, glm::value_ptr(*fieldValue), 0.1f) ||
+                changed;
+    } else if (field.type == FieldType::Vec4) {
+      auto *fieldValue = reinterpret_cast<glm::vec4 *>(base + field.offset);
+      changed = ImGui::DragFloat4(field.name, glm::value_ptr(*fieldValue), 0.1f) ||
+                changed;
+    } else if (field.type == FieldType::Mat2) {
+      auto *fieldValue = reinterpret_cast<glm::mat2 *>(base + field.offset);
+      changed = dragMatrix(field.name, glm::value_ptr(*fieldValue), 2) || changed;
+    } else if (field.type == FieldType::Mat3) {
+      auto *fieldValue = reinterpret_cast<glm::mat3 *>(base + field.offset);
+      changed = dragMatrix(field.name, glm::value_ptr(*fieldValue), 3) || changed;
+    } else if (field.type == FieldType::Mat4) {
+      auto *fieldValue = reinterpret_cast<glm::mat4 *>(base + field.offset);
+      changed = dragMatrix(field.name, glm::value_ptr(*fieldValue), 4) || changed;
+    } else if (field.type == FieldType::Quaternion) {
+      auto *fieldValue = reinterpret_cast<glm::quat *>(base + field.offset);
+      changed = ImGui::DragFloat4(field.name, glm::value_ptr(*fieldValue), 0.01f) ||
+                changed;
     }
 
     ImGui::PopID();
