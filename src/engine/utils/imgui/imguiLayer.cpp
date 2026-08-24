@@ -7,6 +7,7 @@
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_opengl3.h>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <glm/gtc/quaternion.hpp>
@@ -14,6 +15,7 @@
 #include <imgui.h>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #ifdef __linux__
 #include <unistd.h>
@@ -34,6 +36,23 @@ char scenePath[256] = "scene.deng";
 std::string sceneStatus;
 bool sceneOperationSucceeded = true;
 std::optional<Entity> selectedEntity;
+constexpr char entityPayloadType[] = "DENGINE_ENTITY";
+
+std::optional<Entity> acceptEntityDrop() {
+  std::optional<Entity> dropped;
+  if (!ImGui::BeginDragDropTarget())
+    return dropped;
+
+  if (const ImGuiPayload *payload =
+          ImGui::AcceptDragDropPayload(entityPayloadType);
+      payload && payload->IsDelivery() && payload->DataSize == sizeof(Entity)) {
+    Entity entity;
+    std::memcpy(&entity, payload->Data, sizeof(entity));
+    dropped = entity;
+  }
+  ImGui::EndDragDropTarget();
+  return dropped;
+}
 
 int resizeStringInput(ImGuiInputTextCallbackData *data) {
   if (data->EventFlag != ImGuiInputTextFlags_CallbackResize)
@@ -176,6 +195,14 @@ template <typename T> bool drawReflectedFields(T &value) {
       auto *fieldValue = reinterpret_cast<glm::quat *>(base + field.offset);
       changed = ImGui::DragFloat4(field.name, glm::value_ptr(*fieldValue), 0.01f) ||
                 changed;
+    } else if (field.type == FieldType::Entity) {
+      auto *fieldValue = reinterpret_cast<Entity *>(base + field.offset);
+      ImGui::Text("%s: Entity %u (gen %u)", field.name, fieldValue->id,
+                  fieldValue->generation);
+      if (const std::optional<Entity> dropped = acceptEntityDrop()) {
+        *fieldValue = *dropped;
+        changed = true;
+      }
     }
 
     ImGui::PopID();
@@ -192,6 +219,34 @@ void initializeComponentEditors() {
   registerComponentUI<Type>(#Type, Type{}, drawReflectedFields<Type>);
   ECS_COMPONENTS(ECS_REGISTER_EDITOR)
 #undef ECS_REGISTER_EDITOR
+}
+
+std::string entityLabel(Entity entity) {
+  const std::optional<Name> name =
+      global::ecsManager.getComponent<Name>(entity);
+  const std::string details =
+      "Entity " + std::to_string(entity.id) + ", gen " +
+      std::to_string(entity.generation);
+  return name ? name->value + " (" + details + ")"
+              : "Entity " + std::to_string(entity.id) + " (gen " +
+                    std::to_string(entity.generation) + ")";
+}
+
+void drawEntityDragSource(Entity entity) {
+  if (!ImGui::BeginDragDropSource())
+    return;
+  ImGui::SetDragDropPayload(entityPayloadType, &entity, sizeof(entity));
+  const std::string label = entityLabel(entity);
+  ImGui::TextUnformatted(label.c_str());
+  ImGui::TextDisabled("Drop onto an entity to make this its child");
+  ImGui::EndDragDropSource();
+}
+
+void drawWorldPosition(Entity entity) {
+  if (const std::optional<glm::vec3> world =
+          global::ecsManager.getWorldPosition(entity))
+    ImGui::TextDisabled("World position: %.2f, %.2f, %.2f", world->x, world->y,
+                        world->z);
 }
 } // namespace
 
@@ -268,15 +323,52 @@ void imguiLayer::customWindow1() {
   ImGui::SeparatorText("Entities");
   if (entities.empty())
     ImGui::TextDisabled("No entities");
-  for (const Entity entity : entities) {
-    ImGui::PushID(static_cast<int>(entity.id));
-    const std::string label = "Entity " + std::to_string(entity.id) + " (gen " +
-                              std::to_string(entity.generation) + ")";
-    const bool selected = selectedEntity && *selectedEntity == entity;
-    if (ImGui::Selectable(label.c_str(), selected))
-      selectedEntity = entity;
-    ImGui::PopID();
+
+  std::unordered_map<Entity, std::vector<Entity>, EntityHash> children;
+  std::vector<Entity> roots;
+  children.reserve(entities.size());
+  roots.reserve(entities.size());
+  for (Entity entity : entities) {
+    if (const std::optional<Entity> parent =
+            global::ecsManager.getParent(entity))
+      children[*parent].push_back(entity);
+    else
+      roots.push_back(entity);
   }
+
+  std::function<void(Entity)> drawEntityRow = [&](Entity entity) {
+    ImGui::PushID(static_cast<int>(entity.id));
+    const std::string label = entityLabel(entity);
+    const bool selected = selectedEntity && *selectedEntity == entity;
+    const auto childList = children.find(entity);
+    const bool hasChildren =
+        childList != children.end() && !childList->second.empty();
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
+                               ImGuiTreeNodeFlags_OpenOnDoubleClick |
+                               ImGuiTreeNodeFlags_SpanAvailWidth |
+                               ImGuiTreeNodeFlags_DefaultOpen;
+    if (selected)
+      flags |= ImGuiTreeNodeFlags_Selected;
+    if (!hasChildren)
+      flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+
+    const bool open =
+        ImGui::TreeNodeEx("##Entity", flags, "%s", label.c_str());
+    if (ImGui::IsItemClicked())
+      selectedEntity = entity;
+    drawEntityDragSource(entity);
+    if (const std::optional<Entity> dropped = acceptEntityDrop())
+      global::ecsManager.setParent(*dropped, entity);
+
+    if (hasChildren && open) {
+      for (Entity child : childList->second)
+        drawEntityRow(child);
+      ImGui::TreePop();
+    }
+    ImGui::PopID();
+  };
+  for (Entity root : roots)
+    drawEntityRow(root);
 
   ImGui::End();
 
@@ -302,6 +394,8 @@ void imguiLayer::customWindow1() {
         ImGui::TextDisabled("Components");
         ImGui::Separator();
         for (const ComponentEditor &editor : componentEditors) {
+          if (editor.name == "Parent")
+            continue;
           if (editor.has(entity)) {
             ImGui::TextDisabled("%s (already added)", editor.name.c_str());
             continue;
@@ -313,6 +407,7 @@ void imguiLayer::customWindow1() {
         }
         ImGui::EndPopup();
       }
+      drawWorldPosition(entity);
       showComponents(entity);
     }
     ImGui::PopID();

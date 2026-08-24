@@ -68,6 +68,117 @@ std::vector<Entity> ECS::getEntities() const {
   return entityManager.entities();
 }
 
+bool ECS::wouldCreateParentCycleUnlocked(Entity child, Entity parent) const {
+  Entity current = parent;
+  for (size_t depth = 0; depth <= entityManager.entities().size(); ++depth) {
+    if (current == child)
+      return true;
+    const Parent *relationship = componentStorage<Parent>().get(current);
+    if (!relationship || !isAliveUnlocked(relationship->entity))
+      return false;
+    current = relationship->entity;
+  }
+  return true;
+}
+
+std::optional<glm::vec3> ECS::worldPositionUnlocked(Entity entity) const {
+  if (!isAliveUnlocked(entity))
+    return std::nullopt;
+  const Position *local = componentStorage<Position>().get(entity);
+  if (!local)
+    return std::nullopt;
+
+  glm::vec3 world = local->position;
+  Entity current = entity;
+  for (size_t depth = 0; depth < entityManager.entities().size(); ++depth) {
+    const Parent *relationship = componentStorage<Parent>().get(current);
+    if (!relationship || !isAliveUnlocked(relationship->entity))
+      return world;
+    current = relationship->entity;
+    if (const Position *position = componentStorage<Position>().get(current))
+      world += position->position;
+  }
+  return std::nullopt;
+}
+
+std::optional<Entity> ECS::getParent(Entity entity) const {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!isAliveUnlocked(entity))
+    return std::nullopt;
+  const Parent *relationship = componentStorage<Parent>().get(entity);
+  if (!relationship || !isAliveUnlocked(relationship->entity))
+    return std::nullopt;
+  return relationship->entity;
+}
+
+bool ECS::setParent(Entity child, Entity parent) {
+  std::vector<std::function<void(Entity, std::type_index)>> callbacks;
+  bool added = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!isAliveUnlocked(child) || !isAliveUnlocked(parent) || child == parent ||
+        wouldCreateParentCycleUnlocked(child, parent))
+      return false;
+
+    Parent *relationship = componentStorage<Parent>().get(child);
+    if (relationship && relationship->entity == parent)
+      return true;
+
+    const std::optional<glm::vec3> childWorld = worldPositionUnlocked(child);
+    const std::optional<glm::vec3> parentWorld = worldPositionUnlocked(parent);
+    if (relationship) {
+      relationship->entity = parent;
+    } else {
+      callbacks = addedEvents;
+      if (!componentStorage<Parent>().add(child, Parent{parent}))
+        return false;
+      try {
+        notifyGroups(child, typeid(Parent));
+      } catch (...) {
+        componentStorage<Parent>().remove(child);
+        notifyGroups(child, typeid(Parent));
+        throw;
+      }
+      added = true;
+    }
+
+    if (childWorld) {
+      if (Position *position = componentStorage<Position>().get(child))
+        position->position = *childWorld - parentWorld.value_or(glm::vec3(0.0f));
+    }
+  }
+  if (added)
+    for (auto &callback : callbacks)
+      callback(child, typeid(Parent));
+  return true;
+}
+
+bool ECS::clearParent(Entity child) {
+  std::vector<std::function<void(Entity, std::type_index)>> callbacks;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!isAliveUnlocked(child) ||
+        !componentStorage<Parent>().contains(child))
+      return false;
+    callbacks = removedEvents;
+    const std::optional<glm::vec3> world = worldPositionUnlocked(child);
+    componentStorage<Parent>().remove(child);
+    notifyGroups(child, typeid(Parent));
+    if (world) {
+      if (Position *position = componentStorage<Position>().get(child))
+        position->position = *world;
+    }
+  }
+  for (auto &callback : callbacks)
+    callback(child, typeid(Parent));
+  return true;
+}
+
+std::optional<glm::vec3> ECS::getWorldPosition(Entity entity) const {
+  std::lock_guard<std::mutex> lock(mutex);
+  return worldPositionUnlocked(entity);
+}
+
 void ECS::destroyEntity(Entity entity) {
   std::vector<std::function<void(Entity)>> callbacks;
   {
@@ -87,11 +198,28 @@ bool ECS::destroyEntityUnlocked(Entity entity) {
   if (!isAliveUnlocked(entity))
     return false;
 
+  std::vector<std::pair<Entity, std::optional<glm::vec3>>> children;
+  const ComponentPool<Parent> &parents = componentStorage<Parent>();
+  for (Entity child : parents.entities()) {
+    const Parent *relationship = parents.get(child);
+    if (relationship && relationship->entity == entity)
+      children.emplace_back(child, worldPositionUnlocked(child));
+  }
+
   // EntityManager::destroy may allocate while queueing the reusable ID. Let
   // that happen before removing components so allocation failure leaves the
   // entity completely unchanged.
   if (!entityManager.destroy(entity))
     return false;
+
+  for (const auto &[child, world] : children) {
+    componentStorage<Parent>().remove(child);
+    notifyGroups(child, typeid(Parent));
+    if (world) {
+      if (Position *position = componentStorage<Position>().get(child))
+        position->position = *world;
+    }
+  }
 
   auto removeFromPool = [&](auto &pool) {
     if constexpr (requires { pool.remove(entity); }) {

@@ -10,7 +10,7 @@
 namespace {
 
 constexpr uint32_t sceneMagic = 0x44454E47; // "DENG"
-constexpr uint32_t sceneVersion = 3;
+constexpr uint32_t sceneVersion = 4;
 constexpr uint32_t oldestSupportedSceneVersion = 2;
 
 template <typename T>
@@ -65,6 +65,8 @@ bool writeField(std::ofstream &file, const char *address, FieldType type) {
   case FieldType::Quaternion:
     return writeFloats(
         file, glm::value_ptr(*reinterpret_cast<const glm::quat *>(address)), 4);
+  case FieldType::Entity:
+    return writeValue(file, *reinterpret_cast<const Entity *>(address));
   }
   return false;
 }
@@ -126,6 +128,8 @@ bool readField(std::ifstream &file, char *address, FieldType type,
   case FieldType::Quaternion:
     return readFloats(
         file, glm::value_ptr(*reinterpret_cast<glm::quat *>(address)), 4);
+  case FieldType::Entity:
+    return readValue(file, *reinterpret_cast<Entity *>(address));
   }
   return false;
 }
@@ -150,13 +154,29 @@ bool SceneSerializer::save(const ECS &ecs, const std::string &path) {
   std::vector<SceneEntity> scene;
   {
     std::lock_guard<std::mutex> lock(ecs.mutex);
+    if (ecs.entityManager.entities().size() >
+        static_cast<size_t>(std::numeric_limits<uint32_t>::max()))
+      return false;
     scene.reserve(ecs.entityManager.entities().size());
+    std::unordered_map<Entity, uint32_t, EntityHash> entityIndices;
+    entityIndices.reserve(ecs.entityManager.entities().size());
+    for (size_t index = 0; index < ecs.entityManager.entities().size(); ++index)
+      entityIndices.emplace(ecs.entityManager.entities()[index],
+                            static_cast<uint32_t>(index));
 
     for (Entity entity : ecs.entityManager.entities()) {
       SceneEntity &sceneEntity = scene.emplace_back();
       auto copyComponent = [&]<typename T>() {
-        if (const T *value = ecs.componentStorage<T>().get(entity))
-          sceneEntity.components.emplace_back(*value);
+        if (const T *value = ecs.componentStorage<T>().get(entity)) {
+          if constexpr (std::is_same_v<T, Parent>) {
+            const auto parent = entityIndices.find(value->entity);
+            if (parent != entityIndices.end())
+              sceneEntity.components.emplace_back(
+                  Parent{Entity{parent->second, 0}});
+          } else {
+            sceneEntity.components.emplace_back(*value);
+          }
+        }
       };
 #define ECS_COPY_COMPONENT(Type) copyComponent.template operator()<Type>();
       ECS_COMPONENTS(ECS_COPY_COMPONENT)
@@ -305,6 +325,28 @@ bool SceneSerializer::load(ECS &ecs, const std::string &path) {
   if (!file || file.peek() != std::char_traits<char>::eof())
     return false;
 
+  std::vector<std::optional<uint32_t>> parentIndices(scene.size());
+  for (size_t childIndex = 0; childIndex < scene.size(); ++childIndex) {
+    for (const SceneComponent &component : scene[childIndex].components) {
+      if (const Parent *parent = std::get_if<Parent>(&component)) {
+        if (parent->entity.id >= scene.size() ||
+            parent->entity.id == childIndex)
+          return false;
+        parentIndices[childIndex] = parent->entity.id;
+      }
+    }
+  }
+  for (size_t childIndex = 0; childIndex < parentIndices.size(); ++childIndex) {
+    std::optional<uint32_t> current = parentIndices[childIndex];
+    for (size_t depth = 0; current && depth < parentIndices.size(); ++depth) {
+      if (*current == childIndex)
+        return false;
+      current = parentIndices[*current];
+    }
+    if (current)
+      return false;
+  }
+
   std::vector<Entity> created;
   std::vector<Entity> destroyed;
   std::vector<std::pair<Entity, std::type_index>> added;
@@ -354,14 +396,22 @@ bool SceneSerializer::load(ECS &ecs, const std::string &path) {
     for (Entity entity : destroyed)
       ecs.notifyGroups(entity);
 
-    for (const SceneEntity &sceneEntity : scene) {
-      const Entity entity = ecs.entityManager.create();
-      created.push_back(entity);
+    for (size_t index = 0; index < scene.size(); ++index)
+      created.push_back(ecs.entityManager.create());
+
+    for (size_t index = 0; index < scene.size(); ++index) {
+      const Entity entity = created[index];
+      const SceneEntity &sceneEntity = scene[index];
       for (const SceneComponent &component : sceneEntity.components) {
         std::visit(
             [&]<typename T>(const T &value) {
               if constexpr (!std::is_same_v<T, std::monostate>) {
-                ecs.componentStorage<T>().add(entity, value);
+                if constexpr (std::is_same_v<T, Parent>) {
+                  ecs.componentStorage<Parent>().add(
+                      entity, Parent{created[value.entity.id]});
+                } else {
+                  ecs.componentStorage<T>().add(entity, value);
+                }
                 ecs.notifyGroups(entity, typeid(T));
                 added.emplace_back(entity, typeid(T));
               }

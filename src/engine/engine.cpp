@@ -36,8 +36,9 @@ bool Engine::initialize() {
 
   // glfwSetInputMode(global::window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
-  Entity cuber = global::ecsManager.createEntity();
-  global::ecsManager.addComponent<Position>(cuber, Position{glm::vec3(0.0f)});
+  Entity cube = global::ecsManager.createEntity();
+  global::ecsManager.addComponent<Name>(cube, Name{"cube"});
+  global::ecsManager.addComponent<Position>(cube, Position{glm::vec3(0.0f)});
 
   logger(INFO, "Engine initialized successfully!\n");
   return true;
@@ -79,11 +80,6 @@ void Engine::run() {
 
   defaultShader = std::make_unique<Shader>("../shaders/default.vert", "../shaders/default.frag");
 
-  Entity cube = global::ecsManager.createEntity();
-
-  global::ecsManager.addComponent<Name>(cube, Name{"cube"});
-  global::ecsManager.addComponent<Position>(cube, Position{glm::vec3(0.0f)});
-
   while (!glfwWindowShouldClose(global::window)) {
     // Process input before building the frame so UI interaction is not delayed
     // by one render cycle.
@@ -112,7 +108,7 @@ void Engine::run() {
     defaultShader->setMat4("projection", projection);
 
     model = glm::mat4(1.0f);
-    model = glm::translate(model, global::ecsManager.getComponent<Position>(global::ecsManager.findEntityByName("cube")).value().position);
+    model = glm::translate(model, global::ecsManager.getWorldPosition(global::ecsManager.findEntityByName("cube").value()).value());
     model = glm::scale(model, glm::vec3(0.2f)); // Make it a smaller cube
     defaultShader->setMat4("model", model);
     defaultShader->setVec3("color", glm::vec3(1.0f, 1.0f, 1.0f));

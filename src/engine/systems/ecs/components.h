@@ -1,6 +1,7 @@
 #pragma once
 
 #include "glm/ext/vector_float3.hpp"
+#include "entity_manager.h"
 #include "reflection.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -9,6 +10,7 @@
 // Add components here
 #define ECS_COMPONENTS(X)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
   X(Name)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
+  X(Parent)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
   X(Position)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
   X(Velocity)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
   X(Health)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
@@ -22,7 +24,12 @@ struct Name {
   std::string value = "Entity";
 };
 
+struct Parent {
+  Entity entity;
+};
+
 struct Position {
+  // Local to Parent when one is assigned; otherwise this is a world position.
   glm::vec3 position = glm::vec3(0.f);
 };
 
@@ -87,6 +94,14 @@ template <> struct Reflection<Name> {
       {"value", FieldType::String, offsetof(Name, value)},
   }};
   inline static constexpr ComponentInfo info{"Name", fields.data(), fields.size()};
+};
+
+template <> struct Reflection<Parent> {
+  inline static constexpr std::array<FieldInfo, 1> fields{{
+      {"entity", FieldType::Entity, offsetof(Parent, entity)},
+  }};
+  inline static constexpr ComponentInfo info{"Parent", fields.data(),
+                                              fields.size()};
 };
 
 template <> struct Reflection<Health> {

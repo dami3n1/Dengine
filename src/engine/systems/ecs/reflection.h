@@ -17,6 +17,7 @@ enum class FieldType : std::uint8_t {
   Mat3,
   Mat4,
   Quaternion,
+  Entity,
 };
 
 struct FieldInfo {

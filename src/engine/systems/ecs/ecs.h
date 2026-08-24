@@ -179,6 +179,8 @@ private:
   void notifyGroups(Entity entity, std::type_index type);
   bool isAliveUnlocked(Entity entity) const;
   bool destroyEntityUnlocked(Entity entity);
+  bool wouldCreateParentCycleUnlocked(Entity child, Entity parent) const;
+  std::optional<glm::vec3> worldPositionUnlocked(Entity entity) const;
   void compactMemoryIfNeededUnlocked();
   void compactMemoryUnlocked();
   static void warnUnsafeReferenceAccess();
@@ -209,6 +211,11 @@ public:
   // Names are not required to be unique; this returns the first live match.
   std::optional<Entity> findEntityByName(std::string_view name) const;
   std::vector<Entity> getEntities() const;
+  std::optional<Entity> getParent(Entity entity) const;
+  // Reparenting and detaching preserve the child's current world position.
+  bool setParent(Entity child, Entity parent);
+  bool clearParent(Entity child);
+  std::optional<glm::vec3> getWorldPosition(Entity entity) const;
   void destroyEntity(Entity entity);
   void destroyLater(Entity entity);
   void flush();
@@ -332,6 +339,9 @@ template <typename T> const ComponentPool<T> &ECS::componentStorage() const {
 
 template <typename T>
 bool ECS::addComponent(Entity entity, const T &component) {
+  if constexpr (std::is_same_v<T, Parent>)
+    return setParent(entity, component.entity);
+
   std::vector<std::function<void(Entity, std::type_index)>> callbacks;
   {
     std::lock_guard<std::mutex> lock(mutex);
@@ -361,6 +371,9 @@ bool ECS::addComponent(Entity entity, const T &component) {
 
 template <typename T>
 bool ECS::setComponent(Entity entity, const T &component) {
+  if constexpr (std::is_same_v<T, Parent>)
+    return setParent(entity, component.entity);
+
   std::lock_guard<std::mutex> lock(mutex);
   if (!isAliveUnlocked(entity))
     return false;
@@ -399,6 +412,9 @@ template <typename T> const T &ECS::getComponentRef(Entity entity) const {
 }
 
 template <typename T> bool ECS::removeComponent(Entity entity) {
+  if constexpr (std::is_same_v<T, Parent>)
+    return clearParent(entity);
+
   std::vector<std::function<void(Entity, std::type_index)>> callbacks;
   {
     std::lock_guard<std::mutex> lock(mutex);
